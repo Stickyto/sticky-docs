@@ -193,3 +193,27 @@ curl 'https://sticky.to/v2/trigger/capture-later' \
   -H 'Content-Type: application/json' \
   --data-raw '{"paymentId":"[PAYMENT_ID_HERE]"}';
 ```
+
+## Charge a saved card
+
+To take a payment against a saved card, send a single HTTP request using a previous `userPaymentId` (card-on-file reference) and an `applicationId` of a flow that has "Not secure" turned on:
+
+```
+curl --request POST \
+  --url 'https://sticky.to/v2/pay' \
+  --header 'Accept: application/json' \
+  --header 'Authorization: Bearer [YOUR_PUBLIC_KEY]' \
+  --header 'Content-Type: application/json' \
+  --data-raw '{
+    "applicationId": "[YOUR_APPLICATION_ID]",
+    "card": {
+      "vaultName": "[CARD_ON_FILE_REFERENCE]"
+    },
+    "newPayment": {
+      "total": 123,
+      "userPaymentId": "[CARD_ON_FILE_REFERENCE]"
+    }
+  }'
+```
+
+`YOUR_PUBLIC_KEY` and `YOUR_APPLICATION_ID` identify you. You can hard-code these values or store them in a database.
