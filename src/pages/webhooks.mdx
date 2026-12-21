@@ -16,6 +16,51 @@ Set up a free **[ngrok](https://ngrok.io)** tunnel to test your webhook URL.
 
 In the webhook body you will see keys in addition to the `v2` key. Use keys under the `v2` key only. Other keys are deprecated and are being removed.
 
+## Verify the signature
+
+Configure your webhook method as **POST** to receive the JSON body. Each body includes `v2.signature`, a lowercase hexadecimal HMAC-SHA512 signature of the exact string in `v2.event.id`, using your dashboard's private API key (`user.privateKey`) as the secret.
+
+The event ID is present for every webhook type. Only the event ID is signed. Your private key is not included in the webhook body.
+
+```text
+v2.signature = HMAC-SHA512(privateKey, v2.event.id)
+```
+
+### Node.js
+
+Verify the signature on your server before handling the event. Keep your private API key on the server.
+
+```js
+const { createHmac, timingSafeEqual } = require('node:crypto')
+
+function verifyWebhook(body, privateKey) {
+  const { event, signature } = (body && body.v2) || {}
+  if (!event || typeof event.id !== 'string' ||
+      typeof signature !== 'string' || !/^[a-f0-9]{128}$/.test(signature)) {
+    return false
+  }
+
+  const expected = createHmac('sha512', privateKey)
+    .update(event.id, 'utf8')
+    .digest()
+
+  return timingSafeEqual(expected, Buffer.from(signature, 'hex'))
+}
+
+// body is the parsed JSON request body.
+const valid = verifyWebhook(body, process.env.STICKY_PRIVATE_KEY)
+```
+
+Reject requests with a missing or invalid signature. See Node.js's [HMAC](https://nodejs.org/api/crypto.html#cryptocreatehmacalgorithm-key-options) and [comparison](https://nodejs.org/api/crypto.html#cryptotimingsafeequala-b) documentation for these APIs.
+
+## Handle successful payments
+
+After verifying the signature, handle `v2.event.type === 'SESSION_CART_PAY'`. To receive payments for one flow, also match `v2.flow.id` to your flow ID.
+
+Use `v2.payment.id` as the Sticky payment ID and `v2.payment.userPaymentId` as the reference you supplied. The payment total is in the currency's minor units: for example, `360` GBP means £3.60.
+
+Return an HTTP `2xx` response after accepting the webhook. Failed deliveries are retried, up to five attempts. Store processed `v2.event.id` values so receiving the same event again does not fulfil an order twice.
+
 ## Why isn't my webhook arriving?
 
  - Are you using a HTTPS URL? URLs that start with `http://` are not allowed
@@ -43,10 +88,12 @@ In the webhook body you will see keys in addition to the `v2` key. Use keys unde
         "cart": []
       }
     },
+    "signature": "[HMAC-SHA512_HEX]",
     "payment": {
       "id": "[UUID]",
       "sessionId": "[UUID]",
       "userId": "[UUID]",
+      "userPaymentId": "REF1",
       "applicationId": "[UUID]",
       "thingId": "[UUID]",
       "lastFederatedUserId": null,
@@ -125,6 +172,7 @@ In the webhook body you will see keys in addition to the `v2` key. Use keys unde
       "id": "[UUID]",
       "customData": {}
     },
+    "signature": "[HMAC-SHA512_HEX]",
     "flow": {
       "id": "[UUID]",
       "userId": "[UUID]",
