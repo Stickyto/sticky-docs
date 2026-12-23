@@ -171,7 +171,7 @@ render () {
 }
 ```
 
-## Capture later
+## Capture
 
 You can update the `total` of a payment with a `PATCH`:
 
@@ -193,6 +193,23 @@ curl 'https://sticky.to/v2/trigger/capture-later' \
   -H 'Content-Type: application/json' \
   --data-raw '{"paymentId":"[PAYMENT_ID_HERE]"}';
 ```
+
+## Cancel capture
+
+Cancel a payment instead of capturing it. Enable "Capture later" for the flow. Your payment provider must support capture cancellations.
+
+Send this request from your server, replacing `[PAYMENT_ID_HERE]` with the payment ID:
+
+```bash
+curl --request POST \
+  --url 'https://sticky.to/v2/trigger/capture-cancel' \
+  --header 'Accept: application/json' \
+  --header 'Authorization: Bearer [YOUR_PRIVATE_KEY]' \
+  --header 'Content-Type: application/json' \
+  --data-raw '{"paymentId":"[PAYMENT_ID_HERE]"}'
+```
+
+After a successful cancellation, the [payment status API](#check-a-payment-status-in-your-backend) returns `captureCancelledAt` as a Unix timestamp in seconds. `capturedAt` stays unchanged. The payment can no longer be captured; create a new payment if you need to charge the customer.
 
 ## Charge a saved card
 
