@@ -24,6 +24,50 @@ https://dashboard.sticky.to/ops-manager-2?logInToken=[YOUR_API_KEY]
 
  - `setPaymentUserPaymentId`: String reference
 
+ - `setPaymentThingId`: Touchpoint UUID (optional)
+
+## Payment success event
+
+When a payment succeeds, `/ops-manager-2` sends a `STICKY_OPS_PAYMENT_SUCCESS` message to its immediate parent window using `postMessage`.
+
+The message contains:
+
+```javascript
+{
+  type: 'STICKY_OPS_PAYMENT_SUCCESS',
+  paymentId: 'PAYMENT_UUID',
+  thingId: 'TOUCHPOINT_UUID'
+}
+```
+
+`paymentId` identifies the active POS payment. `thingId` is the associated touchpoint, or `undefined` when none is assigned.
+
+The parent page can be hosted on a different origin. Embedding access is controlled by the dashboard's iframe headers.
+
+Give your POS iframe the ID `sticky-pos`, then listen in the parent page:
+
+```javascript
+const posIframe = document.getElementById('sticky-pos')
+const posOrigin = new URL(posIframe.src).origin
+
+function onPaymentMessage (event) {
+  if (event.origin !== posOrigin || event.source !== posIframe.contentWindow) return
+
+  const { data } = event
+  if (!data || data.type !== 'STICKY_OPS_PAYMENT_SUCCESS' || !data.paymentId) return
+
+  // Refresh payment status, show confirmation or close your payment popup.
+  console.log('Payment successfully taken', data.paymentId, data.thingId)
+}
+
+window.addEventListener('message', onPaymentMessage)
+
+// When removing the POS iframe:
+// window.removeEventListener('message', onPaymentMessage)
+```
+
+Closing the iframe or cancelling a payment does not send this success event.
+
 ## Legacy API key parameters
 
 Use your dashboard-level private key, public key and the private key of a team member:
