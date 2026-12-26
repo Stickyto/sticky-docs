@@ -12,7 +12,7 @@ Make a `GET` request with your public key; be sure to replace `[SESSION_ID]` wit
 ```
 curl --request GET \
   --url 'https://sticky.to/v1/applications/---/session?sessionId=[SESSION_ID]' \
-  --header 'Authorization: Bearer public-b3c64fdc-b37f-44fc-83e4-53206e7adb8c'
+  --header 'Authorization: Bearer public-0a0a72ed-6033-4293-87a3-bae660c5f0e5'
 ```
 
 The session code exists when the `id` key in the response matches the `sessionId` from the query parameters:
@@ -61,7 +61,7 @@ function isUuid (v) {
 }
 
 const SESSION_CODE = 'https://sticky.to/go/flow/c2f22399-b6db-483e-9f20-1fdc98ee9d38?sessionId=1667e296-cb62-4f6e-8aa7-e898d62c3d11'
-const PUBLIC_KEY = 'public-b3c64fdc-b37f-44fc-83e4-53206e7adb8c'
+const PUBLIC_KEY = 'public-0a0a72ed-6033-4293-87a3-bae660c5f0e5'
 
 ;(async () => {
   try {
