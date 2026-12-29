@@ -138,7 +138,7 @@ The list response is a JSON array. For example:
 | `createdAt`, `updatedAt` | Unix timestamps in seconds. Use `createdAt` for order age or oldest-first preparation order. |
 | `extra` | Optional order note. |
 
-For each cart item, display `quantity` and `productName`, the answers in `questions` and any `customNote`. A question answer can be a string or an array; join array answers for display. `struckOut` is an item-level mark, not whole-order completion. Preserve modifiers and notes when refreshing the screen.
+For each cart item, display `quantity` and `productName`, the answers in `questions` and any `customNote`. A question answer can be a string or an array; join array answers for display. `struckOut` is an item-level mark, not whole-order completion.
 
 ```javascript
 function decodeOrder(payment) {
@@ -156,11 +156,11 @@ function decodeOrder(payment) {
 }
 ```
 
-Render returned text as text, not executable HTML. If a response cannot be decoded, show a data/loading error and retain the last successful snapshot instead of silently showing an empty kitchen.
+Render returned text as text, not executable HTML.
 
 ## 4. Accept and assign an order
 
-Before saving, fetch the latest payment with `GET /v1/payments/{paymentId}`. Check that `newStatusDone` is still `false` and `lastFederatedUserId` is either empty or the current team member's ID. Do not overwrite another worker's assignment.
+Before saving, fetch the latest payment with `GET /v1/payments/{paymentId}`. Check that `newStatusDone` is still `false` and `lastFederatedUserId` is either empty or the current team member's ID. Do not overwrite another team member's assignment.
 
 Set `PAYMENT_ID` to the full payment UUID and `TEAM_MEMBER_ID` to the authenticated `federatedUser.id`:
 
@@ -173,7 +173,7 @@ curl --request PATCH \
   --data "{\"lastFederatedUserId\":\"$TEAM_MEMBER_ID\"}"
 ```
 
-A successful PATCH returns `200` with the updated payment. Update the UI after that confirmation, then refresh the list. Preserve list-only display fields such as `location` when merging a PATCH response. `doChangeUpdatedAt=false` keeps the order's existing update timestamp, matching Live payments, so a preparation action does not move it in the feed's timestamp ordering/window.
+A successful PATCH returns `200` with the updated payment. Update the UI after that confirmation then refresh the list. `doChangeUpdatedAt=false` keeps the order's existing update timestamp, matching Live payments, so a preparation action does not move it in the feed's timestamp ordering/window.
 
 Assignment is **not an atomic claim**. Two devices can both read “unassigned” before either PATCH finishes. A fresh GET reduces stale actions but does not remove that race. For multiple workers claiming the same queue concurrently, agree a coordination/claim strategy with Sticky before relying on exclusive ownership.
 
