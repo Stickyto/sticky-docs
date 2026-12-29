@@ -2,6 +2,7 @@ export default {
   "index": "Get started",
   "embedded-payments": "Embed payments",
   "embedded-pos": "Embed Sticky Pay",
+  "build-your-own-kds": "Build your own KDS",
   "xero": "Xero",
   "webhooks": "Webhooks",
   "refunds": "Refunds",

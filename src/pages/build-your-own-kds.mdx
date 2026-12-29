@@ -1,0 +1,267 @@
+# Build your own kitchen display system
+
+Use the Sticky API to build a kitchen display system (KDS) on a tablet, a browser or smart glasses such as by RayNeo. Your app can list orders, offer them to a team member, assign accepted orders and mark them complete.
+
+This guide describes whole-order completion, matching the built-in **Live payments** workflow. An order is a **payment** in the API.
+
+## API overview
+
+The production base URL is `https://sticky.to`. Keep it in one configuration constant and put your HTTP requests in one module.
+
+| Action | Request |
+| --- | --- |
+| Identify the account and team member | `GET /v2/users/me` |
+| List KDS orders | `GET /v1/payments?newStatusDone=!!!null&sessionPaidAt=any` |
+| Read the current version of an order | `GET /v1/payments/{paymentId}` |
+| Assign or complete an order | `PATCH /v1/payments/{paymentId}?doChangeUpdatedAt=false` |
+| Record completion | `POST /v1/applications/{applicationId}/session/events` |
+
+## 1. Authenticate as a team member
+
+Ask the venue operator to sign in as the team member the KDS should represent, then create a named **API key** under [Developer → Keys](https://dashboard.sticky.to/developer/keys), for example `Kitchen display 1`.
+
+The resulting session-token UUID is also used as `logInToken` in dashboard login URLs. Send it on every request in the `x-sticky-finite-token` header. The examples in this guide use this authentication method; you do not need to send an additional `Authorization` header. A fixed dashboard public/private key is a different credential and should not be put in this header.
+
+```sh
+export STICKY_API='https://sticky.to'
+export STICKY_LOGIN_TOKEN='YOUR_LOGIN_TOKEN'
+
+curl "$STICKY_API/v2/users/me" \
+  --header "x-sticky-finite-token: $STICKY_LOGIN_TOKEN" \
+  --header 'accept: application/json'
+```
+
+A shortened response looks like this. The UUIDs throughout this page are illustrative:
+
+```json
+{
+  "user": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "name": "Example venue",
+    "preferences": "{\"toDoShowOnlyUnpaidGATEWAY_LATER\":false}"
+  },
+  "federatedUser": {
+    "id": "22222222-2222-4222-8222-222222222222",
+    "name": "Kitchen"
+  }
+}
+```
+
+Use `federatedUser.id` when assigning orders. Require a valid team-member identity before enabling Accept or Complete. `user.id` identifies the dashboard account; it is not the assignment ID. The response contains additional account data which your KDS does not need to retain or display.
+
+`user.preferences` is a JSON-encoded string. Parse it before reading preferences:
+
+```javascript
+const preferences = typeof me.user.preferences === 'string'
+  ? JSON.parse(me.user.preferences)
+  : (me.user.preferences || {})
+
+const teamMemberId = me.federatedUser.id
+```
+
+Provision a credential per venue/device/wearer as appropriate. Store it securely on the device; keep it out of distributed source, logs and screenshots. A QR containing a dashboard `logInToken` URL is one possible provisioning method: extract the token, validate it with `/v2/users/me` and keep the API origin fixed. It is a reusable credential, not a one-time pairing code.
+
+### Optional: create an expiring device token
+
+An already authenticated team-member session can create another named token:
+
+```sh
+curl "$STICKY_API/v2/tokens" \
+  --header "x-sticky-finite-token: $STICKY_LOGIN_TOKEN" \
+  --header 'accept: application/json' \
+  --header 'content-type: application/json' \
+  --data '{"name":"Kitchen display 1","expires":28800}'
+```
+
+The `201` response contains the new token in `id`. It represents the authenticated team member. `expires` is a lifetime in seconds from creation, so `28800` means eight hours, not a Unix timestamp. Provision this token to the device rather than distributing the credential used to create it. An authorized account session can revoke a token with `DELETE /v2/tokens/{tokenId}`.
+
+## 2. Choose the order feed and venue scope
+
+For the standard Live payments feed:
+
+```sh
+curl --get "$STICKY_API/v1/payments" \
+  --header "x-sticky-finite-token: $STICKY_LOGIN_TOKEN" \
+  --header 'accept: application/json' \
+  --data-urlencode 'newStatusDone=!!!null' \
+  --data-urlencode 'sessionPaidAt=any'
+```
+
+`!!!null` is the API's literal “is not null” operator. This feed returns payments with a KDS completion state, including completed orders. Treat **only `newStatusDone === false`** as unfinished. A null or missing completion state does not mean an unfinished KDS order.
+
+If `preferences.toDoShowOnlyUnpaidGATEWAY_LATER === true`, replace those two query parameters with `gateway=GATEWAY_LATER`. This is the venue's alternative Live payments feed. The API rejects that gateway query unless the preference is enabled. Continue to filter unfinished orders by their completion state.
+
+| Query parameter | Use |
+| --- | --- |
+| `applicationId` | Restrict to a flow UUID. Multiple flow IDs can be joined with `||` and URL-encoded. |
+| `thingId` | Restrict to a touchpoint UUID, such as the touchpoint associated with the service area. |
+| `lastFederatedUserId` | List orders assigned to a particular team member. Omit this when discovering unassigned work. |
+| `newStatusDone=false` | Optional alternative to `!!!null` if your standard feed only needs unfinished orders. Keep the `sessionPaidAt=any` parameter for the dashboard query window. |
+
+Obtain flow and touchpoint IDs from the venue operator. See [Get started](/#terminology) for Sticky terminology. Apply the same configured scope on every poll; do not assume the account contains only one venue or service area.
+
+A team member with the `payments-own` feature has the list restricted to their assigned payments by the server. Such a session cannot discover an unassigned queue through this list. Agree the team member's access with the venue operator before implementing an Accept workflow.
+
+The standard dashboard query defaults to payments updated within the last seven days and at most 750 rows, ordered by `updatedAt` descending. Venue preferences can change the window. The `GATEWAY_LATER` query above does not set those default time/row limits. Treat the count as the result of your configured feed. `limit=any` removes the time/row limits; use it deliberately with a suitable venue scope rather than as the default polling query.
+
+## 3. Decode orders and display their contents
+
+The list response is a JSON array. For example:
+
+```json
+[
+  {
+    "id": "55555555-5555-4555-8555-555555555555",
+    "applicationId": "33333333-3333-4333-8333-333333333333",
+    "thingId": "44444444-4444-4444-8444-444444444444",
+    "lastFederatedUserId": null,
+    "newStatusDone": false,
+    "createdAt": 1798000000,
+    "updatedAt": 1798000000,
+    "userPaymentId": "42",
+    "location": "Main bar",
+    "cart": "[{\"productName\":\"Flat white\",\"quantity\":2,\"questions\":[{\"question\":\"Milk\",\"answer\":[\"Oat\"]}],\"customNote\":\"Extra hot\"}]",
+    "extra": "Table 3"
+  }
+]
+```
+
+| Field | Meaning for your KDS |
+| --- | --- |
+| `id` | Full payment UUID. Use it for requests, deduplication and local ignore lists. |
+| `applicationId`, `thingId` | Flow and touchpoint context. Reuse the payment's IDs when creating the completion event. |
+| `newStatusDone` | `false`: unfinished; `true`: completed; null/missing: outside this basic KDS queue. |
+| `lastFederatedUserId` | Assigned team-member UUID. Null/missing means unassigned. |
+| `cart` | JSON-encoded array of items. Parse the string before rendering it. |
+| `userPaymentId` | Optional reference to display. Fall back to the first eight characters of `id`, uppercased. Always send the full UUID to the API. |
+| `location` | Touchpoint name included by the list endpoint. It may be absent from single-payment and PATCH responses. |
+| `createdAt`, `updatedAt` | Unix timestamps in seconds. Use `createdAt` for order age or oldest-first preparation order. |
+| `extra` | Optional order note. |
+
+For each cart item, display `quantity` and `productName`, the answers in `questions` and any `customNote`. A question answer can be a string or an array; join array answers for display. `struckOut` is an item-level mark, not whole-order completion. Preserve modifiers and notes when refreshing the screen.
+
+```javascript
+function decodeOrder(payment) {
+  const cart = typeof payment.cart === 'string'
+    ? JSON.parse(payment.cart)
+    : (payment.cart || [])
+  if (!Array.isArray(cart)) throw new Error('Unexpected cart format')
+
+  return {
+    ...payment,
+    cart,
+    lastFederatedUserId: payment.lastFederatedUserId || null,
+    displayNumber: payment.userPaymentId || payment.id.slice(0, 8).toUpperCase()
+  }
+}
+```
+
+Render returned text as text, not executable HTML. If a response cannot be decoded, show a data/loading error and retain the last successful snapshot instead of silently showing an empty kitchen.
+
+## 4. Accept and assign an order
+
+Before saving, fetch the latest payment with `GET /v1/payments/{paymentId}`. Check that `newStatusDone` is still `false` and `lastFederatedUserId` is either empty or the current team member's ID. Do not overwrite another worker's assignment.
+
+Set `PAYMENT_ID` to the full payment UUID and `TEAM_MEMBER_ID` to the authenticated `federatedUser.id`:
+
+```sh
+curl --request PATCH \
+  "$STICKY_API/v1/payments/$PAYMENT_ID?doChangeUpdatedAt=false" \
+  --header "x-sticky-finite-token: $STICKY_LOGIN_TOKEN" \
+  --header 'accept: application/json' \
+  --header 'content-type: application/json' \
+  --data "{\"lastFederatedUserId\":\"$TEAM_MEMBER_ID\"}"
+```
+
+A successful PATCH returns `200` with the updated payment. Update the UI after that confirmation, then refresh the list. Preserve list-only display fields such as `location` when merging a PATCH response. `doChangeUpdatedAt=false` keeps the order's existing update timestamp, matching Live payments, so a preparation action does not move it in the feed's timestamp ordering/window.
+
+Assignment is **not an atomic claim**. Two devices can both read “unassigned” before either PATCH finishes. A fresh GET reduces stale actions but does not remove that race. For multiple workers claiming the same queue concurrently, agree a coordination/claim strategy with Sticky before relying on exclusive ownership.
+
+## 5. Complete the order and record activity
+
+Completion has two separate requests. First, re-fetch the payment and verify it is still unfinished and assigned to your team member. If it is already complete, refresh the UI without toggling it back or emitting another completion event.
+
+### Save completion
+
+```sh
+curl --request PATCH \
+  "$STICKY_API/v1/payments/$PAYMENT_ID?doChangeUpdatedAt=false" \
+  --header "x-sticky-finite-token: $STICKY_LOGIN_TOKEN" \
+  --header 'accept: application/json' \
+  --header 'content-type: application/json' \
+  --data '{"newStatusDone":true,"lastFederatedUserId":null}'
+```
+
+Set the completion flag explicitly to `true`; do not implement Complete as a toggle. Clearing `lastFederatedUserId` matches standard Live payments completion. Send only the fields you intend to change and confirm the returned payment state before showing success.
+
+### Record the completion event
+
+After the PATCH succeeds, send an event using the payment's `applicationId` in the URL. In this example `APPLICATION_ID` and `THING_ID` come from that payment, not the current screen's filter:
+
+```sh
+curl "$STICKY_API/v1/applications/$APPLICATION_ID/session/events" \
+  --header "x-sticky-finite-token: $STICKY_LOGIN_TOKEN" \
+  --header 'accept: application/json' \
+  --header 'content-type: application/json' \
+  --data-binary @- <<JSON
+[
+  {
+    "type": "PAYMENT_COMPLETE",
+    "paymentId": "$PAYMENT_ID",
+    "State": "Completed",
+    "applicationId": "$APPLICATION_ID",
+    "thingId": "$THING_ID"
+  }
+]
+JSON
+```
+
+Omit `thingId` if the payment has none. The event type and the capitalized `State` key/value must match the example. A successful event creation returns `201` with an array of created events. Creating this event alone does not update `newStatusDone`; the payment PATCH is required too.
+
+These requests are not one transaction. If the PATCH succeeds but the event fails, keep the order completed and report the event-delivery problem separately. Do not repeat the completion write just to retry activity logging. There is no documented idempotency key for this event POST, so a blind retry after a timeout can create duplicate activity.
+
+This guide does not implement tag-based completion, per-team-member completion arrays, or venue-specific customer SMS behavior. Agree those workflows separately rather than treating them as automatic side effects of the simple PATCH.
+
+## 6. Poll, offer and skip locally
+
+Poll about every five seconds while the KDS is active, with a single request in flight. Serialize writes with polling, disable repeat taps while saving and refresh after each confirmed write. Use a timeout and avoid queuing another poll behind a slow request.
+
+A simple queue model is:
+
+```javascript
+const ignoredIds = new Set(loadIgnoredPaymentIds())
+const pending = orders.filter(order =>
+  order.newStatusDone === false && !ignoredIds.has(order.id)
+)
+const available = pending.filter(order => !order.lastFederatedUserId)
+const mine = pending.filter(order => order.lastFederatedUserId === teamMemberId)
+
+// Skip is a local UI action, including for an already assigned order.
+function skip(paymentId) {
+  ignoredIds.add(paymentId)
+  saveIgnoredPaymentIds([...ignoredIds])
+  // Recompute the queue, close its offer and remove its card/Complete action.
+}
+```
+
+The storage functions above are supplied by your app. Skip makes no API request: it does not assign, unassign, complete or cancel the payment. Exclude ignored IDs from the count, offer modal, assigned cards and manual order browser. Persist the list per account, team member and venue scope so a skipped order stays hidden after reconnects or restarts.
+
+For an offer-based UI, show the oldest available order on first load. Remember observed unfinished payment **IDs** and offer work again only when an unseen unfinished payment arrives. Compare IDs, not counts: one order can complete while another arrives, leaving the count unchanged. Skip should close the offer without immediately opening another older order. New arrivals can trigger a later offer, but ignored IDs must remain hidden. Manual **View orders** can show the remaining available work.
+
+On a failed refresh, keep the last successful snapshot and mark it offline. Do not clear observed/ignored IDs or turn a network error into “zero orders”. Block assignment/completion until a successful refresh restores current state. A small persistent status line can show connecting, checking orders, accepting, completing, waiting and failures without requiring a manual Refresh button.
+
+## Errors and recovery
+
+| Result | Client behavior |
+| --- | --- |
+| `200` | Identity, list, read or PATCH succeeded. Parse the expected object or array. |
+| `201` | Token/event creation succeeded. |
+| `204` | Successful deletion; do not require a JSON body. |
+| `418` | Authentication could not be verified. If `x-sticky-session-revoked: true` is present, stop using the session and obtain a new credential. Without that header, retain the credential while handling a recoverable authentication failure; do not assume every 418 confirms revocation. |
+| `403` | Access was denied. Show an access error and resolve account/team-member configuration. |
+| Other non-success response | Treat the operation as failed; error bodies may be plain text rather than JSON. |
+| Timeout/disconnection during a write | The outcome may be unknown. Re-read the payment before deciding whether to retry. Do not blindly repeat a completion event. |
+
+Keep credentials out of errors and disable forwarding them through unexpected redirects. A KDS-specific token is still an account/team-member credential allowing other activity, not a new endpoint-scoped permission.
+
+To verify an integration, test an empty queue, item modifiers, scoped feeds, a new ID with an unchanged count, competing assignment changes, repeated taps, offline/reconnect, Skip persistence, expired credentials and a successful completion whose separate event fails. Exercise writes against test orders; ordinary read checks should only call identity and list/read endpoints.
